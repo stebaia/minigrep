@@ -1,10 +1,12 @@
 use std::fs;
 
+
+
 pub struct Config {
-    query: String,
-    file_path: String,
-    ignore_case: bool,
-    line_numbers: bool,
+    pub query: String,
+    pub file_path: String,
+    pub ignore_case: bool,
+    pub line_numbers: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

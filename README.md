@@ -1,0 +1,145 @@
+# minigrep
+
+Un piccolo `grep` scritto in Rust: cerca una parola dentro un file e stampa le righe che la contengono.
+
+È sia un **binario da riga di comando**, usabile al posto di `grep` per le ricerche semplici, sia una
+**libreria** con funzioni di ricerca riutilizzabili in altri progetti Rust.
+
+## Caratteristiche
+
+- Ricerca di una sottostringa riga per riga
+- `-i` ricerca senza distinguere maiuscole e minuscole
+- `-n` mostra il numero di riga di ogni risultato
+- Opzioni in qualsiasi ordine, prima degli argomenti
+- Codici di uscita compatibili con `grep`, quindi funziona negli script e nelle pipe
+- I messaggi informativi vanno su `stderr`: su `stdout` finiscono solo i risultati
+- Errori tipizzati con [`thiserror`](https://crates.io/crates/thiserror)
+
+## Installazione
+
+Serve Rust 1.85 o successivo (edition 2024).
+
+```bash
+git clone https://github.com/stebaia/minigrep.git
+cd minigrep
+cargo install --path .
+```
+
+Oppure, senza installare:
+
+```bash
+cargo run -- <parola> <file>
+```
+
+## Uso
+
+```
+minigrep [-i] [-n] <parola> <file>
+```
+
+| Opzione | Significato |
+| --- | --- |
+| `-i` | ignora maiuscole e minuscole |
+| `-n` | stampa il numero di riga davanti a ogni risultato |
+
+### Esempi
+
+Il repository include `poesia.txt` per fare prove:
+
+```bash
+$ minigrep ciao poesia.txt
+Cerco 'ciao' in poesia.txt
+ciao a tutti
+ciao ciao
+
+$ minigrep -i -n ciao poesia.txt
+Cerco 'ciao' in poesia.txt
+1: Ciao mondo
+3: ciao a tutti
+5: ciao ciao
+```
+
+Dato che la riga `Cerco ...` va su `stderr`, si può scartare o redirigere i risultati senza sporcarli:
+
+```bash
+minigrep -i rust appunti.txt 2>/dev/null > risultati.txt
+```
+
+### Codici di uscita
+
+Come `grep`:
+
+| Codice | Significato |
+| --- | --- |
+| `0` | almeno una riga trovata |
+| `1` | nessuna riga trovata |
+| `2` | errore: argomenti mancanti, opzione sconosciuta, file illeggibile |
+
+```bash
+if minigrep -i errore app.log 2>/dev/null; then
+    echo "ci sono errori nel log"
+fi
+```
+
+## Uso come libreria
+
+Aggiungi la dipendenza al tuo `Cargo.toml`:
+
+```toml
+[dependencies]
+minigrep = { git = "https://github.com/stebaia/minigrep" }
+```
+
+Le funzioni di ricerca restituiscono coppie `(numero_di_riga, riga)`, con il numero di riga che parte da 1:
+
+```rust
+use minigrep::{search, search_case_insensitive};
+
+let testo = "Rust è veloce.\nmi piace rust.\nLa pizza è buona.";
+
+assert_eq!(search("rust", testo), vec![(2, "mi piace rust.")]);
+
+assert_eq!(
+    search_case_insensitive("RUST", testo),
+    vec![(1, "Rust è veloce."), (2, "mi piace rust.")]
+);
+```
+
+Per riusare l'intero comportamento della CLI:
+
+```rust
+use minigrep::{Config, run};
+
+let args: Vec<String> = std::env::args().collect();
+let config = Config::build(&args)?;   // Err(MinigrepError) se gli argomenti non vanno
+let trovato = run(&config)?;          // true se almeno una riga corrisponde
+```
+
+| Elemento | Descrizione |
+| --- | --- |
+| `search(query, contents)` | ricerca che distingue le maiuscole |
+| `search_case_insensitive(query, contents)` | ricerca che ignora le maiuscole |
+| `Config::build(args)` | interpreta gli argomenti (il primo, il nome del programma, viene saltato) |
+| `run(&config)` | legge il file, cerca e stampa; restituisce `Ok(true)` se ha trovato qualcosa |
+| `MinigrepError` | `MissingArgs`, `UnknownFlag(String)`, `Read { path, source }` |
+
+## Test
+
+```bash
+cargo test
+```
+
+I test coprono la ricerca (con e senza maiuscole, numeri di riga, nessun risultato) e il parsing degli
+argomenti (opzioni in ordine diverso, opzione sconosciuta).
+
+## Limiti
+
+- Cerca una sottostringa letterale, non un'espressione regolare
+- Un solo file per volta, niente ricerca ricorsiva nelle cartelle
+- Non legge da `stdin`
+- Il file viene caricato tutto in memoria
+
+## Ispirazione
+
+Il progetto nasce dal capitolo 12 di [The Rust Programming Language](https://doc.rust-lang.org/book/ch12-00-an-io-project.html),
+esteso con le opzioni `-i` e `-n`, errori tipizzati e codici di uscita in stile `grep`.

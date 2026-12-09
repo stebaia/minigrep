@@ -10,7 +10,7 @@ Un piccolo `grep` scritto in Rust: cerca una parola dentro un file e stampa le r
 - Ricerca di una sottostringa riga per riga
 - `-i` ricerca senza distinguere maiuscole e minuscole
 - `-n` mostra il numero di riga di ogni risultato
-- Opzioni in qualsiasi ordine, prima degli argomenti
+- Opzioni in qualsiasi ordine e posizione, anche dopo gli argomenti
 - Codici di uscita compatibili con `grep`, quindi funziona negli script e nelle pipe
 - I messaggi informativi vanno su `stderr`: su `stdout` finiscono solo i risultati
 - Errori tipizzati con [`thiserror`](https://crates.io/crates/thiserror)
@@ -129,14 +129,25 @@ let trovato = run(&config)?;          // true se almeno una riga corrisponde
 cargo test
 ```
 
-I test coprono la ricerca (con e senza maiuscole, numeri di riga, nessun risultato) e il parsing degli
-argomenti (opzioni in ordine diverso, opzione sconosciuta).
+Due livelli di test:
+
+- **unitari** (`src/lib.rs`): la ricerca, con e senza maiuscole, i numeri di riga, nessun risultato, e
+  il parsing degli argomenti
+- **della CLI** (`tests/cli.rs`): eseguono il binario vero su `poesia.txt` e controllano `stdout`,
+  `stderr` e codice di uscita, come farebbe uno script
+
+Per lanciare solo quelli della CLI:
+
+```bash
+cargo test --test cli
+```
 
 ## Limiti
 
 - Cerca una sottostringa letterale, non un'espressione regolare
 - Un solo file per volta, niente ricerca ricorsiva nelle cartelle
 - Non legge da `stdin`
+- Non si può cercare una parola che inizia con `-`: viene presa per un'opzione
 - Il file viene caricato tutto in memoria
 
 ## Ispirazione

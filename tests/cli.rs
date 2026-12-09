@@ -61,10 +61,48 @@ fn opzioni_combinate_in_qualsiasi_posizione() {
         ["-i", "-n", "ciao", &poesia()],
         ["-n", "-i", "ciao", &poesia()],
         ["ciao", &poesia(), "-i", "-n"],
+        ["--ignore-case", "--line-numbers", "ciao", &poesia()],
     ] {
         let out = minigrep(&args);
         assert_eq!(stdout(&out), attesa, "argomenti: {args:?}");
     }
+}
+
+#[test]
+fn opzioni_brevi_attaccate() {
+    let out = minigrep(&["-in", "ciao", &poesia()]);
+
+    assert_eq!(stdout(&out), "1: Ciao mondo\n3: ciao a tutti\n5: ciao ciao\n");
+}
+
+#[test]
+fn dopo_il_doppio_trattino_cerca_parole_che_iniziano_con_trattino() {
+    // "-x" non è un'opzione ma la parola da cercare: non c'è in poesia.txt,
+    // quindi esce con 1 (nessun risultato), non con 2 (errore)
+    let out = minigrep(&["--", "-x", &poesia()]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("Cerco '-x'"));
+}
+
+// ---------- Aiuto e versione ----------
+
+#[test]
+fn help_esce_con_0_e_descrive_le_opzioni() {
+    let out = minigrep(&["--help"]);
+
+    assert_eq!(out.status.code(), Some(0));
+    let aiuto = stdout(&out);
+    assert!(aiuto.contains("--ignore-case"));
+    assert!(aiuto.contains("--line-numbers"));
+}
+
+#[test]
+fn version_stampa_la_versione_del_crate() {
+    let out = minigrep(&["--version"]);
+
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout(&out).trim(), format!("minigrep {}", env!("CARGO_PKG_VERSION")));
 }
 
 // ---------- Codici di uscita ----------
@@ -82,7 +120,7 @@ fn senza_argomenti_esce_con_2_e_mostra_l_uso() {
     let out = minigrep(&[]);
 
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("uso: minigrep"));
+    assert!(stderr(&out).contains("Usage: minigrep"));
     assert!(stdout(&out).is_empty());
 }
 
@@ -98,7 +136,7 @@ fn opzione_sconosciuta_esce_con_2() {
     let out = minigrep(&["-x", "ciao", &poesia()]);
 
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("opzione sconosciuta: -x"));
+    assert!(stderr(&out).contains("unexpected argument '-x'"));
 }
 
 #[test]

@@ -10,7 +10,8 @@ Un piccolo `grep` scritto in Rust: cerca una parola dentro un file e stampa le r
 - Ricerca di una sottostringa riga per riga
 - `-i` ricerca senza distinguere maiuscole e minuscole
 - `-n` mostra il numero di riga di ogni risultato
-- Opzioni in qualsiasi ordine e posizione, anche dopo gli argomenti
+- Argomenti gestiti con [`clap`](https://crates.io/crates/clap): opzioni lunghe, brevi attaccate (`-in`),
+  in qualsiasi posizione, `--help` e `--version`
 - Codici di uscita compatibili con `grep`, quindi funziona negli script e nelle pipe
 - I messaggi informativi vanno su `stderr`: su `stdout` finiscono solo i risultati
 - Errori tipizzati con [`thiserror`](https://crates.io/crates/thiserror)
@@ -34,13 +35,15 @@ cargo run -- <parola> <file>
 ## Uso
 
 ```
-minigrep [-i] [-n] <parola> <file>
+minigrep [OPTIONS] <QUERY> <FILE_PATH>
 ```
 
 | Opzione | Significato |
 | --- | --- |
-| `-i` | ignora maiuscole e minuscole |
-| `-n` | stampa il numero di riga davanti a ogni risultato |
+| `-i`, `--ignore-case` | ignora maiuscole e minuscole |
+| `-n`, `--line-numbers` | stampa il numero di riga davanti a ogni risultato |
+| `-h`, `--help` | mostra l'aiuto |
+| `-V`, `--version` | mostra la versione |
 
 ### Esempi
 
@@ -52,11 +55,17 @@ Cerco 'ciao' in poesia.txt
 ciao a tutti
 ciao ciao
 
-$ minigrep -i -n ciao poesia.txt
+$ minigrep -in ciao poesia.txt
 Cerco 'ciao' in poesia.txt
 1: Ciao mondo
 3: ciao a tutti
 5: ciao ciao
+```
+
+Per cercare una parola che inizia con `-`, mettila dopo `--`:
+
+```bash
+minigrep -- -verbose config.txt
 ```
 
 Dato che la riga `Cerco ...` va su `stderr`, si può scartare o redirigere i risultati senza sporcarli:
@@ -110,16 +119,24 @@ Per riusare l'intero comportamento della CLI:
 ```rust
 use minigrep::{Config, run};
 
-let args: Vec<String> = std::env::args().collect();
-let config = Config::build(&args)?;   // Err(MinigrepError) se gli argomenti non vanno
-let trovato = run(&config)?;          // true se almeno una riga corrisponde
+let config = Config {
+    query: "ciao".into(),
+    file_path: "poesia.txt".into(),
+    ignore_case: true,
+    line_numbers: false,
+};
+let trovato = run(&config)?;   // true se almeno una riga corrisponde
 ```
+
+`Config` ha i campi pubblici, quindi puoi costruirlo direttamente oppure partire dagli argomenti grezzi
+con `Config::build(&args)`.
 
 | Elemento | Descrizione |
 | --- | --- |
 | `search(query, contents)` | ricerca che distingue le maiuscole |
 | `search_case_insensitive(query, contents)` | ricerca che ignora le maiuscole |
-| `Config::build(args)` | interpreta gli argomenti (il primo, il nome del programma, viene saltato) |
+| `Config` | `query`, `file_path`, `ignore_case`, `line_numbers` |
+| `Config::build(args)` | interpreta gli argomenti senza `clap` (il primo, il nome del programma, viene saltato) |
 | `run(&config)` | legge il file, cerca e stampa; restituisce `Ok(true)` se ha trovato qualcosa |
 | `MinigrepError` | `MissingArgs`, `UnknownFlag(String)`, `Read { path, source }` |
 
@@ -133,6 +150,7 @@ Due livelli di test:
 
 - **unitari** (`src/lib.rs`): la ricerca, con e senza maiuscole, i numeri di riga, nessun risultato, e
   il parsing degli argomenti
+- **del parsing con `clap`** (`src/main.rs`): opzioni attaccate e opzione sconosciuta
 - **della CLI** (`tests/cli.rs`): eseguono il binario vero su `poesia.txt` e controllano `stdout`,
   `stderr` e codice di uscita, come farebbe uno script
 
@@ -147,7 +165,6 @@ cargo test --test cli
 - Cerca una sottostringa letterale, non un'espressione regolare
 - Un solo file per volta, niente ricerca ricorsiva nelle cartelle
 - Non legge da `stdin`
-- Non si può cercare una parola che inizia con `-`: viene presa per un'opzione
 - Il file viene caricato tutto in memoria
 
 ## Ispirazione

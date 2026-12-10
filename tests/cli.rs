@@ -1,7 +1,8 @@
 //! Test d'integrazione: eseguono il binario `minigrep` vero e controllano
 //! stdout, stderr e codice di uscita, come farebbe uno script.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 // ---------- Aiuti ----------
@@ -26,6 +27,47 @@ fn stdout(out: &Output) -> String {
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Righe di stdout in ordine alfabetico: l'ordine in cui `walkdir` visita
+/// i file dipende dal filesystem, quindi i test sulle cartelle non ci contano.
+fn righe_ordinate(out: &Output) -> Vec<String> {
+    let mut righe: Vec<String> = stdout(out).lines().map(String::from).collect();
+    righe.sort();
+    righe
+}
+
+/// Cartella temporanea con un nome unico per test, cancellata alla fine.
+struct Cartella(PathBuf);
+
+impl Cartella {
+    fn nuova(nome: &str) -> Cartella {
+        let path = std::env::temp_dir().join(format!("minigrep-{}-{nome}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Cartella(path)
+    }
+
+    fn file(&self, relativo: &str, contenuto: &[u8]) -> PathBuf {
+        let path = self.0.join(relativo);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, contenuto).unwrap();
+        path
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn arg(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for Cartella {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 // ---------- Ricerca ----------
@@ -146,6 +188,82 @@ fn file_inesistente_esce_con_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("impossibile leggere file_che_non_esiste.txt"));
     assert!(stdout(&out).is_empty());
+}
+
+// ---------- Ricerca in una cartella ----------
+
+#[test]
+fn in_una_cartella_cerca_anche_nelle_sottocartelle() {
+    let dir = Cartella::nuova("sottocartelle");
+    let a = dir.file("a.txt", b"ciao a\nniente\n");
+    let b = dir.file("sotto/b.txt", b"zero\nciao b\n");
+    dir.file("sotto/profonda/c.txt", b"nessuna corrispondenza\n");
+
+    let out = minigrep(&["ciao", dir.arg()]);
+
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        righe_ordinate(&out),
+        vec![
+            format!("{}: ciao a", a.display()),
+            format!("{}: ciao b", b.display()),
+        ]
+    );
+}
+
+#[test]
+fn in_una_cartella_con_n_stampa_percorso_e_numero_di_riga() {
+    let dir = Cartella::nuova("numeri");
+    let b = dir.file("b.txt", b"zero\nuno\nCiao b\n");
+
+    let out = minigrep(&["-in", "ciao", dir.arg()]);
+
+    assert_eq!(stdout(&out), format!("{}:3: Ciao b\n", b.display()));
+}
+
+#[test]
+fn un_file_non_utf8_viene_saltato_con_un_avviso() {
+    let dir = Cartella::nuova("binario");
+    let testo = dir.file("testo.txt", b"ciao\n");
+    let binario = dir.file("immagine.bin", b"\xff\xfe ciao");
+
+    let out = minigrep(&["ciao", dir.arg()]);
+
+    // il file binario non ferma la ricerca e non è un errore
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout(&out), format!("{}: ciao\n", testo.display()));
+    assert!(stderr(&out).contains(&format!("avviso: salto {}", binario.display())));
+}
+
+#[test]
+fn cartella_senza_corrispondenze_esce_con_1() {
+    let dir = Cartella::nuova("senza");
+    dir.file("a.txt", b"niente qui\n");
+
+    let out = minigrep(&["banana", dir.arg()]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).is_empty());
+}
+
+#[test]
+fn cartella_vuota_esce_con_1() {
+    let dir = Cartella::nuova("vuota");
+
+    let out = minigrep(&["ciao", dir.arg()]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(dir.path().is_dir());
+}
+
+#[test]
+fn su_un_solo_file_non_stampa_il_percorso() {
+    let dir = Cartella::nuova("singolo");
+    let file = dir.file("a.txt", b"ciao\n");
+
+    let out = minigrep(&["ciao", file.to_str().unwrap()]);
+
+    assert_eq!(stdout(&out), "ciao\n");
 }
 
 // ---------- stdout pulito ----------

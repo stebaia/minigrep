@@ -105,3 +105,47 @@ pub fn search_case_insensitive<'a>(query: &str, contents: &'a str) -> Vec<(usize
         .collect()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TESTO: &str = "\
+Rust è veloce.
+mi piace rust.
+La pizza è buona.";
+
+    #[test]
+    fn distingue_maiuscole() {
+        assert_eq!(vec![(2, "mi piace rust.")], search("rust", TESTO));
+    }
+
+    #[test]
+    fn ignora_maiuscole() {
+        assert_eq!(
+            vec![(1, "Rust è veloce."), (2, "mi piace rust.")],
+            search_case_insensitive("rUsT", TESTO)
+        );
+    }
+
+    #[test]
+    fn numero_di_riga_corretto() {
+        // "pizza" è alla riga 3: il numero deve essere quello del file,
+        // non "primo risultato trovato"
+        assert_eq!(vec![(3, "La pizza è buona.")], search("pizza", TESTO));
+    }
+
+    #[test]
+    fn nessun_risultato() {
+        assert!(search("banana", TESTO).is_empty());
+    }
+
+    #[test]
+    fn testo_vuoto() {
+        assert!(search("rust", "").is_empty());
+    }
+
+    #[test]
+    fn piu_occorrenze_nella_stessa_riga_contano_una_volta() {
+        assert_eq!(vec![(1, "ciao ciao")], search("ciao", "ciao ciao"));
+    }
+}

@@ -1,6 +1,7 @@
 # minigrep
 
-Un piccolo `grep` scritto in Rust: cerca una parola dentro un file e stampa le righe che la contengono.
+Un piccolo `grep` scritto in Rust: cerca una parola dentro un file, o in tutti i file di una cartella, e
+stampa le righe che la contengono.
 
 È sia un **binario da riga di comando**, usabile al posto di `grep` per le ricerche semplici, sia una
 **libreria** con funzioni di ricerca riutilizzabili in altri progetti Rust.
@@ -8,6 +9,7 @@ Un piccolo `grep` scritto in Rust: cerca una parola dentro un file e stampa le r
 ## Caratteristiche
 
 - Ricerca di una sottostringa riga per riga
+- Su una cartella cerca in tutti i file, sottocartelle comprese (con [`walkdir`](https://crates.io/crates/walkdir))
 - `-i` ricerca senza distinguere maiuscole e minuscole
 - `-n` mostra il numero di riga di ogni risultato
 - Argomenti gestiti con [`clap`](https://crates.io/crates/clap): opzioni lunghe, brevi attaccate (`-in`),
@@ -29,7 +31,7 @@ cargo install --path .
 Oppure, senza installare:
 
 ```bash
-cargo run -- <parola> <file>
+cargo run -- <parola> <file-o-cartella>
 ```
 
 ## Uso
@@ -62,6 +64,19 @@ Cerco 'ciao' in poesia.txt
 5: ciao ciao
 ```
 
+Su una cartella ogni risultato è preceduto dal percorso del file, come fa `grep -r`:
+
+```bash
+$ minigrep -n fn src
+Cerco 'fn' in src
+src/main.rs:36: fn main() -> ExitCode {
+src/lib.rs:25: pub fn run(config: &Config) -> Result<bool, MinigrepError> {
+...
+```
+
+I file che non sono testo UTF-8 (immagini, binari) vengono saltati con un avviso su `stderr`, senza
+fermare la ricerca.
+
 Per cercare una parola che inizia con `-`, mettila dopo `--`:
 
 ```bash
@@ -83,6 +98,8 @@ Come `grep`:
 | `0` | almeno una riga trovata |
 | `1` | nessuna riga trovata |
 | `2` | errore: argomenti mancanti, opzione sconosciuta, file illeggibile |
+
+Su una cartella, un file illeggibile non è un errore: viene saltato e il codice dipende dagli altri file.
 
 ```bash
 if minigrep -i errore app.log 2>/dev/null; then
@@ -128,17 +145,15 @@ let config = Config {
 let trovato = run(&config)?;   // true se almeno una riga corrisponde
 ```
 
-`Config` ha i campi pubblici, quindi puoi costruirlo direttamente oppure partire dagli argomenti grezzi
-con `Config::build(&args)`.
+`file_path` è un `PathBuf` e può essere un file o una cartella.
 
 | Elemento | Descrizione |
 | --- | --- |
 | `search(query, contents)` | ricerca che distingue le maiuscole |
 | `search_case_insensitive(query, contents)` | ricerca che ignora le maiuscole |
 | `Config` | `query`, `file_path`, `ignore_case`, `line_numbers` |
-| `Config::build(args)` | interpreta gli argomenti senza `clap` (il primo, il nome del programma, viene saltato) |
-| `run(&config)` | legge il file, cerca e stampa; restituisce `Ok(true)` se ha trovato qualcosa |
-| `MinigrepError` | `MissingArgs`, `UnknownFlag(String)`, `Read { path, source }` |
+| `run(&config)` | legge il file o la cartella, cerca e stampa; restituisce `Ok(true)` se ha trovato qualcosa |
+| `MinigrepError` | `Read { path, source }`: il file indicato non si può leggere |
 
 ## Test
 
@@ -148,11 +163,10 @@ cargo test
 
 Due livelli di test:
 
-- **unitari** (`src/lib.rs`): la ricerca, con e senza maiuscole, i numeri di riga, nessun risultato, e
-  il parsing degli argomenti
+- **unitari** (`src/lib.rs`): la ricerca, con e senza maiuscole, i numeri di riga, nessun risultato
 - **del parsing con `clap`** (`src/main.rs`): opzioni attaccate e opzione sconosciuta
-- **della CLI** (`tests/cli.rs`): eseguono il binario vero su `poesia.txt` e controllano `stdout`,
-  `stderr` e codice di uscita, come farebbe uno script
+- **della CLI** (`tests/cli.rs`): eseguono il binario vero su `poesia.txt` e su cartelle temporanee
+  create apposta, e controllano `stdout`, `stderr` e codice di uscita, come farebbe uno script
 
 Per lanciare solo quelli della CLI:
 
@@ -163,9 +177,11 @@ cargo test --test cli
 ## Limiti
 
 - Cerca una sottostringa letterale, non un'espressione regolare
-- Un solo file per volta, niente ricerca ricorsiva nelle cartelle
+- Su una cartella entra anche in quelle nascoste e di build (`.git`, `target`): conviene indicare la
+  sottocartella giusta
+- L'ordine dei file in una cartella dipende dal filesystem, non è alfabetico
 - Non legge da `stdin`
-- Il file viene caricato tutto in memoria
+- Ogni file viene caricato tutto in memoria
 
 ## Ispirazione
 

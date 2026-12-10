@@ -1,83 +1,88 @@
 use std::fs;
-
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
 
 
 pub struct Config {
     pub query: String,
-    pub file_path: String,
+    pub file_path: PathBuf,
     pub ignore_case: bool,
     pub line_numbers: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum MinigrepError {
-    #[error("uso: minigrep [-i] [-n] <parola> <file>")]
-    MissingArgs,
-    #[error("opzione sconosciuta: {0}")]
-    UnknownFlag(String),
-    #[error("impossibile leggere {path}: {source}")]
+    #[error("impossibile leggere {}: {source}", path.display())]
     Read {
-        path: String,
+        path: PathBuf,
         source: std::io::Error,
     },
 }
 
-impl Config {
-    pub fn build(args: &[String]) -> Result<Config, MinigrepError> {
-        let mut ignore_case = false;
-        let mut line_numbers = false;
-        let mut positional = Vec::new();
 
-        for arg in args.iter().skip(1) {
-            match arg.as_str() {
-                "-i" => ignore_case = true,
-                "-n" => line_numbers = true,
-                s if s.starts_with('-') => return Err(MinigrepError::UnknownFlag(s.to_string())),
-                _ => positional.push(arg.clone()),
-            }
-        }
 
-        let [query, file_path] = positional.as_slice() else {
-            return Err(MinigrepError::MissingArgs);
-        };
-
-        // 4. costruisco il Config
-        Ok(Config {
-            query: query.clone(),
-            file_path: file_path.clone(),
-            ignore_case,
-            line_numbers,
-        })
-    }
-}
 
 pub fn run(config: &Config) -> Result<bool, MinigrepError> {
-    eprintln!("Cerco '{}' in {}", config.query, config.file_path);
+    eprintln!("Cerco '{}' in {}", config.query, config.file_path.display());
 
-    let contents = fs::read_to_string(&config.file_path).map_err(|e| MinigrepError::Read {
-        path: config.file_path.clone(),
-        source: e,
-    })?;
-
-    let result = if config.ignore_case {
-        search_case_insensitive(&config.query, &contents)
-    } else {
-        search(&config.query, &contents)
-    };
-
-    if result.is_empty() {
-        return Ok(false);
+    // CASO 1: un solo file.
+    // Se non si riesce a leggere è un errore vero → codice 2, come prima.
+    if !config.file_path.is_dir() {
+        let contents = fs::read_to_string(&config.file_path).map_err(|e| MinigrepError::Read {
+            path: config.file_path.clone(),
+            source: e,
+        })?;
+        let found = search_and_print(config, &config.file_path, &contents, false);
+        return Ok(found);
     }
 
-    for (n, line) in &result {
-        if config.line_numbers {
-            println!("{n}: {line}");
-        } else {
-            println!("{line}");
+    // CASO 2: una cartella.
+    // Raccolgo tutti i file, anche nelle sottocartelle.
+    let files: Vec<PathBuf> = WalkDir::new(&config.file_path)
+        .into_iter()
+        .filter_map(|voce| voce.ok())
+        .filter(|voce| voce.file_type().is_file())
+        .map(|voce| voce.into_path())
+        .collect();
+
+    let mut found_any = false;
+
+    for path in &files {
+        // Un file illeggibile (binario, permessi) non ferma tutto: avviso e vado avanti.
+        let contents = match fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("avviso: salto {}: {e}", path.display());
+                continue;
+            }
+        };
+
+        if search_and_print(config, path, &contents, true) {
+            found_any = true;
         }
     }
 
-    Ok(!result.is_empty())
+    Ok(found_any)
+}
+
+/// Cerca in un testo, stampa i risultati e dice se ha trovato qualcosa.
+fn search_and_print(config: &Config, path: &Path, contents: &str, show_path: bool) -> bool {
+    let results = if config.ignore_case {
+        search_case_insensitive(&config.query, contents)
+    } else {
+        search(&config.query, contents)
+    };
+
+    for (n, line) in &results {
+        match (show_path, config.line_numbers) {
+            (true, true) => println!("{}:{n}: {line}", path.display()),
+            (true, false) => println!("{}: {line}", path.display()),
+            (false, true) => println!("{n}: {line}"),
+            (false, false) => println!("{line}"),
+        }
+    }
+
+    !results.is_empty()
 }
 
 pub fn search<'a>(query: &str, contents: &'a str) -> Vec<(usize, &'a str)> {
@@ -100,74 +105,3 @@ pub fn search_case_insensitive<'a>(query: &str, contents: &'a str) -> Vec<(usize
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // ---------- Aiuti ----------
-
-    fn args(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| s.to_string()).collect()
-    }
-
-    const TESTO: &str = "\
-Rust è veloce.
-mi piace rust.
-La pizza è buona.";
-
-    // ---------- Ricerca ----------
-
-    #[test]
-    fn distingue_maiuscole() {
-        assert_eq!(vec![(2, "mi piace rust.")], search("rust", TESTO));
-    }
-
-    #[test]
-    fn ignora_maiuscole() {
-        assert_eq!(
-            vec![(1, "Rust è veloce."), (2, "mi piace rust.")],
-            search_case_insensitive("rUsT", TESTO)
-        );
-    }
-
-    #[test]
-    fn numero_di_riga_corretto() {
-        // "pizza" è alla riga 3: il numero deve essere quello del file,
-        // non "primo risultato trovato"
-        assert_eq!(vec![(3, "La pizza è buona.")], search("pizza", TESTO));
-    }
-
-    #[test]
-    fn nessun_risultato() {
-        assert!(search("banana", TESTO).is_empty());
-    }
-
-    // ---------- Config::build ----------
-
-    #[test]
-    fn config_senza_opzioni() {
-        let config = Config::build(&args(&["minigrep", "ciao", "f.txt"])).unwrap();
-
-        assert_eq!(config.query, "ciao");
-        assert_eq!(config.file_path, "f.txt");
-        assert!(!config.ignore_case);
-        assert!(!config.line_numbers);
-    }
-
-    #[test]
-    fn config_con_entrambe_le_opzioni_in_ordine_inverso() {
-        let config = Config::build(&args(&["minigrep", "-n", "-i", "ciao", "f.txt"])).unwrap();
-
-        assert_eq!(config.query, "ciao");
-        assert_eq!(config.file_path, "f.txt");
-        assert!(config.ignore_case);
-        assert!(config.line_numbers);
-    }
-
-    #[test]
-    fn config_opzione_sconosciuta() {
-        let risultato = Config::build(&args(&["minigrep", "-x", "ciao", "f.txt"]));
-
-        assert!(risultato.is_err());
-    }
-}

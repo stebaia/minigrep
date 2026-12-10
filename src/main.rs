@@ -1,5 +1,5 @@
 use minigrep::{Config, run};
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 use clap::{Parser};
 
 
@@ -10,7 +10,7 @@ struct Args {
     query: String,
 
     /// File in cui cercare
-    file_path: String,
+    file_path: PathBuf,
 
     /// Ignora maiuscole e minuscole
     #[arg(short, long)]
